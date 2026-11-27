@@ -612,5 +612,5 @@ See [[file:CHANGELOG.org][CHANGELOG.org]] for the details of each release.
 
 * Author
 
-Blaine Mooers, Department of Biochemistry and Physiology, University of Oklahoma Health Campus, blaine-mooers@ou.edu.
+Blaine Mooers, Department of Biochemistry and Physiology, University of Oklahoma Health Sciences Campus, blaine-mooers@ou.edu.
 
