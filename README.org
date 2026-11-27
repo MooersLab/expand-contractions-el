@@ -49,6 +49,10 @@ After:   I do not think we will finish. It has been a long week, and I would rat
 * Installation
 #+INDEX: installation
 
+The package has two parts, the library =expand-contractions.el= and the data file =contractions.csv=.
+The two files must end up in the same directory.
+Each method below takes care of this, but the straight.el method needs one extra keyword in the recipe.
+
 ** From MELPA (after the package is accepted)
 #+INDEX: installation!MELPA
 
@@ -63,19 +67,78 @@ After:   I do not think we will finish. It has been a long week, and I would rat
 
 #+begin_src emacs-lisp
 (use-package expand-contractions
-  :vc (:url "https://github.com/MooersLab/expand-contractions.el" :rev :newest)
+  :vc (:url "https://github.com/MooersLab/expand-contractions-el" :rev :newest)
   :bind-keymap ("C-c e" . expand-contractions-command-map))
 #+end_src
+
+This method installs the whole repository, so =contractions.csv= arrives with the library.
 
 ** With straight.el
 #+INDEX: installation!straight
 
+The recipe must list =contractions.csv= in the =:files= keyword.
+
+#+begin_src emacs-lisp
+(use-package expand-contractions
+  :straight (expand-contractions :type git :host github
+                                 :repo "MooersLab/expand-contractions-el"
+                                 :files (:defaults "contractions.csv"))
+  :bind-keymap ("C-c e" . expand-contractions-command-map))
+#+end_src
+
+Use this form if you do not use =use-package=.
+
 #+begin_src emacs-lisp
 (straight-use-package
  '(expand-contractions :type git :host github
-                       :repo "MooersLab/expand-contractions.el"
+                       :repo "MooersLab/expand-contractions-el"
                        :files (:defaults "contractions.csv")))
+(global-set-key (kbd "C-c e") expand-contractions-command-map)
 #+end_src
+
+*** Why the =:files= keyword is required
+#+INDEX: installation!straight!files keyword
+
+Straight keeps two copies of each package.
+The =straight/repos/expand-contractions-el/= directory holds the full clone of the repository.
+The =straight/build/expand-contractions/= directory holds symbolic links to the files that Emacs loads.
+By default, straight links only the Emacs Lisp and Info files into the =build= directory.
+The CSV file stays behind in the =repos= directory unless the recipe lists it.
+The =:defaults= entry keeps the standard set of files, and ="contractions.csv"= adds the data file.
+
+*** Rebuild after you change the recipe
+#+INDEX: installation!straight!rebuild
+
+Straight does not always rebuild a package when only its recipe changes.
+Follow these steps if you installed the package before you added the =:files= keyword.
+
+1. Evaluate the corrected recipe or restart Emacs.
+2. Run =M-x straight-rebuild-package RET expand-contractions RET=.
+3. Run =M-x expand-contractions-reload= to read the table.
+
+*** Check the installation
+#+INDEX: installation!straight!verification
+
+Evaluate the following expression with =M-:=.
+It returns =t= when the package can find its data file.
+
+#+begin_src emacs-lisp
+(file-readable-p expand-contractions-csv-file)
+#+end_src
+
+You can also list the =build= directory from the shell.
+The listing should show both =expand-contractions.el= and =contractions.csv=.
+Adjust the path if your straight directory is elsewhere.
+
+#+begin_src sh
+ls -l ~/.emacs.d/straight/build/expand-contractions/
+#+end_src
+
+*** Troubleshooting
+#+INDEX: installation!troubleshooting
+
+The message =Cannot read contractions file .../straight/build/expand-contractions/contractions.csv= means that the CSV file was not linked into the =build= directory.
+Add the =:files= keyword to the recipe and rebuild the package as described above.
 
 ** Manual installation
 #+INDEX: installation!manual
@@ -83,13 +146,13 @@ After:   I do not think we will finish. It has been a long week, and I would rat
 Clone the repository.
 
 #+begin_src sh
-git clone https://github.com/MooersLab/expand-contractions.el ~/.emacs.d/site-lisp/expand-contractions.el
+git clone https://github.com/MooersLab/expand-contractions-el ~/.emacs.d/site-lisp/expand-contractions-el
 #+end_src
 
 Then add these lines to your init file.
 
 #+begin_src emacs-lisp
-(add-to-list 'load-path "~/.emacs.d/site-lisp/expand-contractions.el")
+(add-to-list 'load-path "~/.emacs.d/site-lisp/expand-contractions-el")
 (require 'expand-contractions)
 (global-set-key (kbd "C-c e") expand-contractions-command-map)
 #+end_src
@@ -504,7 +567,7 @@ The recipe must include the CSV file.
 
 #+begin_src emacs-lisp
 (expand-contractions :fetcher github
-                     :repo "MooersLab/expand-contractions.el"
+                     :repo "MooersLab/expand-contractions-el"
                      :files (:defaults "contractions.csv"))
 #+end_src
 

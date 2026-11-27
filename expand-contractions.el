@@ -7,7 +7,7 @@
 ;; Version: 0.1.0
 ;; Package-Requires: ((emacs "27.1"))
 ;; Keywords: wp, convenience
-;; URL: https://github.com/MooersLab/expand-contractions.el
+;; URL: https://github.com/MooersLab/expand-contractions-el
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; This file is not part of GNU Emacs.
@@ -68,7 +68,7 @@
   "Expand English contractions in buffers and files."
   :group 'wp
   :prefix "expand-contractions-"
-  :link '(url-link "https://github.com/MooersLab/expand-contractions.el"))
+  :link '(url-link "https://github.com/MooersLab/expand-contractions-el"))
 
 (defconst expand-contractions--directory
   (file-name-directory
