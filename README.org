@@ -6,7 +6,7 @@
 #+LaTeX_HEADER: \makeindex
 #+OPTIONS: toc:2 num:nil
 
-[[https://github.com/MooersLab/expand-contractions-el][https://img.shields.io/badge/expand--contractions--el-0.1-brightgreen.svg]]
+[[https://github.com/MooersLab/expand-contractions-el][https://img.shields.io/badge/expand--contractions--el-0.1.1-brightgreen.svg]]
 [[https://www.gnu.org/licenses/gpl-3.0][https://img.shields.io/badge/License-GPL%20v3-blue.svg]]
 [[https://img.shields.io/badge/Emacs-27.1%2B-purple.svg]]
 
@@ -590,6 +590,18 @@ Copyright (C) 2026 Blaine Mooers.
 
 This program is free software. You can redistribute it and modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License or (at your option) any later version.
 See [[file:LICENSE][LICENSE]] for the full text.
+
+* Update history
+#+INDEX: update history
+
+#+CAPTION: Update history of expand-contractions.el.
+#+ATTR_LATEX: :booktabs t :center t
+| Version | Date       | Changes                                                                                                          |
+|---------+------------+------------------------------------------------------------------------------------------------------------------|
+| 0.1.0   | 2026-10-25 | First release.                                                                                                   |
+| 0.1.1   | 2026-11-27 | Corrected the repository name in the recipes and package header. Expanded the straight.el installation tutorial. |
+
+See [[file:CHANGELOG.org][CHANGELOG.org]] for the details of each release.
 
 * Sources of funding
 

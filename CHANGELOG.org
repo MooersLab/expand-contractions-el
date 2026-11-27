@@ -2,6 +2,14 @@
 #+LaTeX_HEADER: \usepackage[margin=0.5in]{geometry}
 #+OPTIONS: toc:nil num:nil
 
+* 0.1.1 (2026-11-27)
+
+Documentation and metadata fixes. No change in behavior.
+
+- Corrected the repository name to =MooersLab/expand-contractions-el= in the install recipes, the MELPA recipe, the =URL= header, and the customization group link.
+- Expanded the straight.el installation tutorial. It now explains why the recipe needs =:files (:defaults "contractions.csv")=, how to rebuild the package, how to check the installation, and how to read the missing CSV file error.
+- Added an update history table to the README.
+
 * 0.1.0 (2026-10-25)
 #+INDEX: changelog
 
