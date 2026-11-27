@@ -1,4 +1,4 @@
-#+TITLE: expand-contractions.el
+#+TITLE: Expand English contractions in Emacs buffers and in files on disk
 #+AUTHOR: Blaine Mooers
 #+LaTeX_HEADER: \usepackage[margin=0.5in]{geometry}
 #+LaTeX_HEADER: \usepackage{booktabs}
@@ -10,14 +10,12 @@
 [[https://www.gnu.org/licenses/gpl-3.0][https://img.shields.io/badge/License-GPL%20v3-blue.svg]]
 [[https://img.shields.io/badge/Emacs-27.1%2B-purple.svg]]
 
-Expand English contractions in Emacs buffers and in files on disk with a single command.
-
 * Overview
 #+INDEX: overview
 #+INDEX: Grammarly
 
 Dictation software and grammar checkers such as Grammarly often insert contractions into their suggested replacements.
-Formal writing for journals, grant applications, and theses usually avoids contractions.
+Formal writing for research papers, grant applications, and theses usually avoids contractions.
 This package replaces every contraction in a buffer, region, file, or entire directory without prompting for each one.
 
 #+begin_example
@@ -49,7 +47,7 @@ After:   I do not think we will finish. It has been a long week, and I would rat
 * Installation
 #+INDEX: installation
 
-The package has two parts, the library =expand-contractions.el= and the data file =contractions.csv=.
+The package has two parts: the library =expand-contractions.el= and the data file =contractions.csv=.
 The two files must end up in the same directory.
 Each method below takes care of this, but the straight.el method needs one extra keyword in the recipe.
 
@@ -137,7 +135,7 @@ ls -l ~/.emacs.d/straight/build/expand-contractions/
 *** Troubleshooting
 #+INDEX: installation!troubleshooting
 
-The message =Cannot read contractions file .../straight/build/expand-contractions/contractions.csv= means that the CSV file was not linked into the =build= directory.
+The message =Cannot read contractions file .../straight/build/expand-contractions/contractions.csv= means the CSV file was not linked into the =build= directory.
 Add the =:files= keyword to the recipe and rebuild the package as described above.
 
 ** Manual installation
@@ -349,7 +347,7 @@ emacs --batch -l ~/.emacs.d/site-lisp/expand-contractions.el/expand-contractions
       -f expand-contractions-batch chapter1.tex notes.md report.qmd
 #+end_src
 
-Each file reports the number of contractions expanded.
+Each file reports how many contractions it expanded.
 The exit status is 1 if any file could not be processed.
 
 ** Lesson 8. Expand automatically on save
@@ -411,9 +409,9 @@ Run =M-x expand-contractions-reload= to force a rebuild.
 #+INDEX: disambiguation
 
 Several contractions have multiple expansions.
-The package picks one automatically from the next word, skipping adverbs such as /never/, /just/, and /already/.
+The package picks one based on the next word, skipping adverbs such as /never/, /just/, and /already/.
 
-#+CAPTION: Rules used to resolve ambiguous contractions.
+#+CAPTION: Rules for resolving ambiguous contractions.
 #+ATTR_LATEX: :booktabs t :align lll
 | Ending | Default  | Switches when the next word is                                          |
 |--------+----------+-------------------------------------------------------------------------|
