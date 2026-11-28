@@ -405,6 +405,51 @@ Run =M-x expand-contractions-reload= to force a rebuild.
 ;; => "will not"
 #+end_src
 
+* Automating the deploying of expand-contractions.el on transcripts from whisper.el
+#+INDEX: whisper.el
+#+INDEX: dictation
+#+INDEX: whisper-after-transcription-hook
+#+INDEX: expand-contractions-dwim
+
+The [[https://github.com/natrys/whisper.el][whisper.el]] package records speech with =whisper-run= and inserts the transcript at point.
+Dictated text is full of contractions.
+The configuration below expands them before the transcript reaches your buffer, so you never have to invoke a command by hand.
+
+whisper.el runs =whisper-after-transcription-hook= when a transcription finishes.
+The hook runs inside a temporary buffer that holds only the new transcript.
+A whole-buffer expansion in that buffer therefore changes the dictated text and nothing else in your document.
+The hook works like a mail room that corrects each letter before delivery, instead of searching the whole building afterward.
+
+#+begin_src emacs-lisp
+(defun my/whisper-expand-contractions ()
+  "Expand contractions in the whisper.el transcription buffer.
+Runs from `whisper-after-transcription-hook', where the current
+buffer holds only the freshly transcribed text."
+  (when (fboundp 'expand-contractions-dwim)
+    (save-excursion
+      (deactivate-mark)                 ; no region, so dwim acts on the whole buffer
+      (goto-char (point-min))
+      (call-interactively #'expand-contractions-dwim))))
+
+(with-eval-after-load 'whisper
+  (add-hook 'whisper-after-transcription-hook
+            #'my/whisper-expand-contractions))
+#+end_src
+
+The same configuration in =use-package= form, with a key binding for =whisper-run=, follows.
+
+#+begin_src emacs-lisp
+(use-package whisper
+  :bind ("C-c w r" . whisper-run)
+  :hook (whisper-after-transcription . my/whisper-expand-contractions))
+#+end_src
+
+To test the configuration, press =C-c w r=, dictate "I don't think it's ready", and press =C-c w r= again to stop the recording.
+The inserted text should read "I do not think it is ready".
+
+Do not use =whisper-after-insert-hook= for this job.
+That hook runs in your document buffer after the insertion, so a whole-buffer command would rewrite the entire document.
+
 * How ambiguous contractions are resolved
 #+INDEX: disambiguation
 
