@@ -1,0 +1,16 @@
+---
+title: "A Quarto Report"
+format: html
+---
+
+## Results
+
+We have fitted the model and it is converged.
+
+```{r}
+#| label: fit
+msg <- "don't change this string"
+summary(fit)
+```
+
+The estimate was not significant, so we would recommend more data.

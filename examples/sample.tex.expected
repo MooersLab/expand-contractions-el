@@ -1,0 +1,10 @@
+\documentclass{article}
+\begin{document}
+\section{What Is Changed}
+It is 100\% clear that we cannot stop here. % Don't change this comment.
+Type \verb|don't| to see the literal text, or visit \url{https://example.org/can't}.
+\begin{verbatim}
+They'll keep this verbatim block.
+\end{verbatim}
+``I would have gone,'' she said, ``if you had asked.''
+\end{document}

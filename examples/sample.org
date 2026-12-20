@@ -1,0 +1,14 @@
+#+TITLE: Things We'll Fix
+#+LaTeX_HEADER: \usepackage[margin=0.5in]{geometry}
+
+* Why It's Needed
+Grammarly's suggestions weren't consistent. You'll see =don't= kept as verbatim.
+
+#+begin_src emacs-lisp
+(message "won't be changed")
+#+end_src
+
+# This comment isn't changed.
+: Nor is this fixed-width line that can't change.
+
+Read [[file:what's-new.org][what's new]] when you're ready.
