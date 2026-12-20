@@ -6,7 +6,7 @@
 #+LaTeX_HEADER: \makeindex
 #+OPTIONS: toc:2 num:nil
 
-[[https://github.com/MooersLab/expand-contractions-el][https://img.shields.io/badge/expand--contractions--el-0.1.2-brightgreen.svg]]
+[[https://github.com/MooersLab/expand-contractions-el][https://img.shields.io/badge/expand--contractions--el-0.1.3-brightgreen.svg]]
 [[https://www.gnu.org/licenses/gpl-3.0][https://img.shields.io/badge/License-GPL%20v3-blue.svg]]
 [[https://img.shields.io/badge/Emacs-27.1%2B-purple.svg]]
 
@@ -227,7 +227,7 @@ Three commands limit the scope of the work.
 
 - =expand-contractions-region= (=C-c e r=) expands contractions in the active region only.
 - =expand-contractions-dwim= (=C-c e e=) uses the region when it is active and the whole buffer otherwise.
-- =expand-contractions-at-point= (=C-c e p=) expands only the contraction under point.
+- =expand-contractions-at-point= (=C-c e p=) expands only the contraction under point. It reads the neighboring words, so =He's been= becomes =He has been=.
 
 Type =We won't go.= in the =*scratch*= buffer, put the point inside =won't=, and press =C-c e p=.
 The text becomes =We will not go.=
@@ -667,6 +667,7 @@ See [[file:images/LICENSE][images/LICENSE]] for the full text.
 | 0.1.0   | 2026-10-25 | First release.                                                                                                   |
 | 0.1.1   | 2026-11-27 | Corrected the repository name in the recipes and package header. Expanded the straight.el installation tutorial. |
 | 0.1.2   | 2026-12-19 | Refactored the code for readability with no change in behavior. Added animated demonstrations and a license for the images. |
+| 0.1.3   | 2026-12-19 | Fixed =expand-contractions-at-point=, which ignored the rules for /has/, /had/, and title case. |
 
 See [[file:CHANGELOG.org][CHANGELOG.org]] for the details of each release.
 

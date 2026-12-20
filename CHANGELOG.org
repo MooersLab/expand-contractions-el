@@ -2,6 +2,13 @@
 #+LaTeX_HEADER: \usepackage[margin=0.5in]{geometry}
 #+OPTIONS: toc:nil num:nil
 
+* 0.1.3 (2026-12-19)
+
+Bug fix.
+
+- =expand-contractions-at-point= now applies the context rules. Before this fix, it looked at the contraction alone, so =He's been= became =He is been=, =I'd gone= became =I would gone=, and =Things We'll Fix= became =Things We will Fix=. The results now match those of the buffer and region commands.
+- Added two tests for the command at point.
+
 * 0.1.2 (2026-12-19)
 
 Refactoring for readability and maintainability. No change in behavior.

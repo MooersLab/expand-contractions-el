@@ -4,7 +4,7 @@
 
 ;; Author: Blaine Mooers <blaine-mooers@ou.edu>
 ;; Maintainer: Blaine Mooers <blaine-mooers@ou.edu>
-;; Version: 0.1.2
+;; Version: 0.1.3
 ;; Package-Requires: ((emacs "27.1"))
 ;; Keywords: wp, convenience
 ;; URL: https://github.com/MooersLab/expand-contractions-el
@@ -884,17 +884,29 @@ Only the current line is searched."
 
 ;;;###autoload
 (defun expand-contractions-at-point ()
-  "Expand the contraction at or just before point."
+  "Expand the contraction at or just before point.
+The surrounding text is taken into account, as in the buffer and
+region commands, so \"he\\='s been\" becomes \"he has been\" and a
+contraction in a title is expanded in title case.  Protected markup
+is ignored because you chose this contraction yourself.  Return 1,
+the number of replacements."
   (interactive)
   (barf-if-buffer-read-only)
   (expand-contractions--ensure-table)
   (let ((bounds (expand-contractions--bounds-at-point)))
     (unless bounds
       (user-error "No contraction at point"))
-    (save-restriction
-      (narrow-to-region (car bounds) (cdr bounds))
-      (let ((expand-contractions-protect-markup nil))
-        (expand-contractions--expand 'text)))))
+    (pcase-let* ((`(,beg . ,end) bounds)
+                 (original (buffer-substring-no-properties beg end))
+                 ;; Compute the replacement before changing the text,
+                 ;; while the words around the contraction are in place.
+                 (replacement
+                  (expand-contractions--replacement original beg end)))
+      (save-excursion
+        (goto-char beg)
+        (delete-region beg end)
+        (insert replacement))
+      1)))
 
 ;;;###autoload
 (defun expand-contractions-count (&optional beg end)

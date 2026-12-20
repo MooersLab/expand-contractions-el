@@ -286,6 +286,38 @@
       (expand-contractions-at-point)
       (should (equal (buffer-string) "don't will not")))))
 
+(ert-deftest expand-contractions-test-at-point-uses-context ()
+  "The command at point applies the same context rules as the buffer command."
+  (expand-contractions-test--with-defaults
+    (dolist (case '(("He's been ill." . "He has been ill.")
+                    ("He's ill." . "He is ill.")
+                    ("I'd never seen it." . "I had never seen it.")
+                    ("I'd rather not." . "I would rather not.")
+                    ("Things We'll Fix" . "Things We Will Fix")
+                    ("DON'T PANIC" . "DO NOT PANIC")))
+      (with-temp-buffer
+        (insert (car case))
+        (goto-char (point-min))
+        (search-forward "'")
+        (should (= (expand-contractions-at-point) 1))
+        (should (equal (buffer-string) (cdr case)))
+        (should (equal (cdr case)
+                       (expand-contractions-string (car case))))))))
+
+(ert-deftest expand-contractions-test-at-point-changes-one ()
+  "Only the contraction at point changes, even inside protected markup."
+  (expand-contractions-test--with-defaults
+    (with-temp-buffer
+      (insert "It's `don't` and can't")
+      (setq expand-contractions-buffer-kind 'markdown)
+      (goto-char 9)
+      (expand-contractions-at-point)
+      (should (equal (buffer-string) "It's `do not` and can't"))
+      (should (= (point) 7))
+      (goto-char (point-max))
+      (insert " x")
+      (should-error (expand-contractions-at-point) :type 'user-error))))
+
 (ert-deftest expand-contractions-test-count ()
   (expand-contractions-test--with-defaults
     (with-temp-buffer
