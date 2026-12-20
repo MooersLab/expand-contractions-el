@@ -6,7 +6,7 @@
 #+LaTeX_HEADER: \makeindex
 #+OPTIONS: toc:2 num:nil
 
-[[https://github.com/MooersLab/expand-contractions-el][https://img.shields.io/badge/expand--contractions--el-0.1.1-brightgreen.svg]]
+[[https://github.com/MooersLab/expand-contractions-el][https://img.shields.io/badge/expand--contractions--el-0.1.2-brightgreen.svg]]
 [[https://www.gnu.org/licenses/gpl-3.0][https://img.shields.io/badge/License-GPL%20v3-blue.svg]]
 [[https://img.shields.io/badge/Emacs-27.1%2B-purple.svg]]
 
@@ -22,6 +22,12 @@ This package replaces every contraction in a buffer, region, file, or entire dir
 Before:  I don’t think we’ll finish. It’s been a long week, and I'd rather rest.
 After:   I do not think we will finish. It has been a long week, and I would rather rest.
 #+end_example
+
+The animation below shows one command expanding every contraction in a buffer, followed by a single undo.
+
+#+CAPTION: Expanding every contraction in a buffer with =expand-contractions-buffer=, then undoing the changes in one step.
+#+ATTR_HTML: :alt Animation of expand-contractions-buffer expanding ten contractions in a text buffer :width 100%
+[[file:images/expand-buffer.gif]]
 
 ** Features
 #+INDEX: features
@@ -170,7 +176,7 @@ You can point the package to a different file with =expand-contractions-csv-file
 #+INDEX: tutorial
 
 This tutorial uses the sample files in the =examples/= directory.
-Each sample file has a companion file with the =.expecrepository's ted= suffix that shows the result.
+Each sample file has a companion file with the =.expected= suffix that shows the result.
 Copy the =examples/= directory to a scratch location so that you can experiment freely.
 
 #+begin_src sh
@@ -241,6 +247,12 @@ Sometimes you want to see what will change before you change it.
 A prefix argument also turns on query mode for the buffer and region commands.
 For example, =C-u C-c e b= queries each contraction in the buffer.
 
+The animation below counts the contractions, expands the first one, skips a quoted title, and then expands the rest.
+
+#+CAPTION: Query mode with =expand-contractions-query-buffer=. The answers are =y=, =n=, and =!=.
+#+ATTR_HTML: :alt Animation of query mode asking about each contraction in turn :width 100%
+[[file:images/query-buffer.gif]]
+
 ** Lesson 4. Protect code and markup
 #+INDEX: tutorial!markup
 #+INDEX: protected regions
@@ -290,6 +302,12 @@ Grammarly's suggestions were not consistent. You will see =don't= kept verbatim.
 The title and heading were expanded in title case.
 The verbatim text, the source block, and the comment were left alone.
 =Grammarly's= is a possessive and is not in the table, so it was not touched.
+
+The animation below shows the same exercise.
+
+#+CAPTION: Expanding the prose of an Org file while the source block, the comment, the fixed-width line, and the verbatim text stay unchanged.
+#+ATTR_HTML: :alt Animation of expand-contractions-buffer leaving code and markup unchanged in an Org file :width 100%
+[[file:images/protect-markup.gif]]
 
 Repeat the exercise with =sample.md=, =sample.qmd=, and =sample.tex=, and compare each result with its =.expected= file.
 In the LaTeX sample, the comment after =%=, the =\verb= text, the URL, and the =verbatim= environment are unchanged.
@@ -636,6 +654,9 @@ Copyright (C) 2026 Blaine Mooers.
 This program is free software. You can redistribute it and modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License or (at your option) any later version.
 See [[file:LICENSE][LICENSE]] for the full text.
 
+The images in the =images/= directory are licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+See [[file:images/LICENSE][images/LICENSE]] for the full text.
+
 * Update history
 #+INDEX: update history
 
@@ -645,6 +666,7 @@ See [[file:LICENSE][LICENSE]] for the full text.
 |---------+------------+------------------------------------------------------------------------------------------------------------------|
 | 0.1.0   | 2026-10-25 | First release.                                                                                                   |
 | 0.1.1   | 2026-11-27 | Corrected the repository name in the recipes and package header. Expanded the straight.el installation tutorial. |
+| 0.1.2   | 2026-12-19 | Refactored the code for readability with no change in behavior. Added animated demonstrations and a license for the images. |
 
 See [[file:CHANGELOG.org][CHANGELOG.org]] for the details of each release.
 

@@ -4,7 +4,7 @@
 
 ;; Author: Blaine Mooers <blaine-mooers@ou.edu>
 ;; Maintainer: Blaine Mooers <blaine-mooers@ou.edu>
-;; Version: 0.1.1
+;; Version: 0.1.2
 ;; Package-Requires: ((emacs "27.1"))
 ;; Keywords: wp, convenience
 ;; URL: https://github.com/MooersLab/expand-contractions-el
@@ -54,6 +54,24 @@
 ;;
 ;; Then press C-c e b to expand all contractions in the current buffer.
 ;; See README.org for a full tutorial.
+;;
+;; How the code is organized:
+;;
+;; The sections below follow the path that the text takes.
+;;
+;; - Customization: the user options.
+;; - Small helpers: wording of messages and capitalization.
+;; - Contraction table: read the CSV file into a hash table and build
+;;   one regexp that matches every contraction.
+;; - Kinds of file: decide whether the text is Org, Markdown, LaTeX or
+;;   plain text.
+;; - Protected regions: find the code and markup that must not change.
+;; - Quote normalization: replace curly quotes with straight quotes.
+;; - Case and Disambiguation: adjust one expansion to its context.
+;; - Core engine: `expand-contractions--expand' ties these together.
+;;   Every command ends up calling it on a buffer or a temporary copy.
+;; - Public API, Files and directories, Minor mode and key map: the
+;;   commands that users call.
 
 ;;; Code:
 
@@ -240,7 +258,39 @@ One of the symbols `latex', `markdown', `org' or `text'.  Set it as
 a file-local variable when the major mode does not reveal the kind.")
 (put 'expand-contractions-buffer-kind 'safe-local-variable #'symbolp)
 
+;;;; Small helpers
+
+(defun expand-contractions--plural (count noun)
+  "Return COUNT and NOUN as a phrase, adding \"s\" unless COUNT is 1.
+For example, 1 and \"file\" give \"1 file\", and 3 gives \"3 files\"."
+  (format "%d %s%s" count noun (if (= count 1) "" "s")))
+
+(defun expand-contractions--capitalize-first (string)
+  "Return STRING with its first character in uppercase.
+Unlike `capitalize', the rest of STRING is left alone."
+  (concat (upcase (substring string 0 1)) (substring string 1)))
+
 ;;;; Contraction table
+
+(defconst expand-contractions--curly-single-quotes "[‘’‛ʼ]"
+  "Regexp that matches one curly single quote or apostrophe.")
+
+(defconst expand-contractions--curly-double-quotes "[“”„‟]"
+  "Regexp that matches one curly double quote.")
+
+(defconst expand-contractions--before-contraction
+  "\\(?:^\\|[^[:alnum:]_]\\)"
+  "Regexp for the text allowed just before a contraction.
+A contraction starts at the beginning of a line or after a character
+that cannot be part of a word.")
+
+(defconst expand-contractions--after-contraction
+  (concat "\\(?:\\'"                              ; the end of the text
+          "\\|[^[:alnum:]_']"                     ; a non-word character
+          "\\|'\\(?:\\'\\|[^[:alnum:]_]\\)\\)")   ; a closing single quote
+  "Regexp for the text allowed just after a contraction.
+An apostrophe may follow only when it closes a quotation, which stops
+a short entry from matching the front of a longer contraction.")
 
 (defvar expand-contractions--table nil
   "Hash table mapping lowercase contractions to expansions.")
@@ -253,75 +303,89 @@ a file-local variable when the major mode does not reveal the kind.")
 
 (defun expand-contractions--unquote (field)
   "Trim FIELD and remove CSV double quotes around it."
-  (let ((s (string-trim field)))
-    (if (and (>= (length s) 2)
-             (eq (aref s 0) ?\")
-             (eq (aref s (1- (length s))) ?\"))
-        (replace-regexp-in-string "\"\"" "\"" (substring s 1 -1) t t)
-      s)))
+  (let ((trimmed (string-trim field)))
+    (if (and (>= (length trimmed) 2)
+             (string-prefix-p "\"" trimmed)
+             (string-suffix-p "\"" trimmed))
+        (replace-regexp-in-string "\"\"" "\"" (substring trimmed 1 -1) t t)
+      trimmed)))
 
 (defun expand-contractions--straighten (string)
   "Return STRING with curly single quotes replaced by apostrophes."
-  (replace-regexp-in-string "[‘’‛ʼ]" "'" string t t))
+  (replace-regexp-in-string expand-contractions--curly-single-quotes "'"
+                            string t t))
+
+(defun expand-contractions--table-key (contraction)
+  "Return the key under which CONTRACTION is stored in the table."
+  (downcase (expand-contractions--straighten contraction)))
+
+(defun expand-contractions--parse-csv-line (line)
+  "Return (CONTRACTION . EXPANSION) for LINE of a CSV file, or nil.
+The result is nil for a blank line, a comment line that starts with #,
+the header line, and a line without two non-empty fields."
+  (let ((line (string-trim line)))
+    (when (and (not (string-prefix-p "#" line))
+               (string-match "\\`\\([^,]+\\),\\(.+\\)\\'" line))
+      (let ((contraction (expand-contractions--straighten
+                          (expand-contractions--unquote (match-string 1 line))))
+            (expansion (expand-contractions--unquote (match-string 2 line))))
+        (unless (or (string-empty-p contraction)
+                    (string-empty-p expansion)
+                    (string= (downcase contraction) "contraction"))
+          (cons contraction expansion))))))
 
 (defun expand-contractions-read-csv (file)
   "Read FILE and return an alist of (CONTRACTION . EXPANSION).
 Only the first comma on each line separates the two fields."
   (with-temp-buffer
     (insert-file-contents file)
-    (goto-char (point-min))
-    (let (result)
-      (while (not (eobp))
-        (let ((line (string-trim
-                     (buffer-substring-no-properties
-                      (line-beginning-position) (line-end-position)))))
-          (when (and (not (string-empty-p line))
-                     (not (string-prefix-p "#" line))
-                     (string-match "\\`\\([^,]+\\),\\(.+\\)\\'" line))
-            (let ((key (expand-contractions--straighten
-                        (expand-contractions--unquote (match-string 1 line))))
-                  (val (expand-contractions--unquote (match-string 2 line))))
-              (unless (or (string-empty-p key) (string-empty-p val)
-                          (string= (downcase key) "contraction"))
-                (push (cons key val) result)))))
-        (forward-line 1))
-      (nreverse result))))
+    (delq nil (mapcar #'expand-contractions--parse-csv-line
+                      (split-string (buffer-string) "\n")))))
+
+(defun expand-contractions--make-table ()
+  "Return a hash table built from the CSV file and the user settings.
+Entries in `expand-contractions-user-alist' override the CSV file,
+and entries in `expand-contractions-exclude' are left out."
+  (unless (file-readable-p expand-contractions-csv-file)
+    (user-error "Cannot read contractions file %s"
+                expand-contractions-csv-file))
+  (let ((table (make-hash-table :test #'equal))
+        (excluded (mapcar #'expand-contractions--table-key
+                          expand-contractions-exclude)))
+    (dolist (entry (append (expand-contractions-read-csv
+                            expand-contractions-csv-file)
+                           expand-contractions-user-alist))
+      (let ((key (expand-contractions--table-key (car entry))))
+        (unless (member key excluded)
+          (puthash key (cdr entry) table))))
+    table))
+
+(defun expand-contractions--make-regexp (contractions)
+  "Return a regexp that matches any of CONTRACTIONS as a whole word.
+Group 1 is the contraction.  Return nil when CONTRACTIONS is empty."
+  (and contractions
+       (concat expand-contractions--before-contraction
+               "\\(" (regexp-opt contractions) "\\)"
+               expand-contractions--after-contraction)))
 
 (defun expand-contractions--build ()
   "Build the hash table and regexp from the CSV file and user settings."
-  (let ((table (make-hash-table :test #'equal))
-        (exclude (mapcar (lambda (s)
-                           (downcase (expand-contractions--straighten s)))
-                         expand-contractions-exclude)))
-    (unless (file-readable-p expand-contractions-csv-file)
-      (user-error "Cannot read contractions file %s"
-                  expand-contractions-csv-file))
-    (dolist (pair (append (expand-contractions-read-csv
-                           expand-contractions-csv-file)
-                          expand-contractions-user-alist))
-      (let ((key (downcase (expand-contractions--straighten (car pair)))))
-        (unless (member key exclude)
-          (puthash key (cdr pair) table))))
-    (let (keys)
-      (maphash (lambda (k _v) (push k keys)) table)
-      (setq expand-contractions--table table
-            expand-contractions--regexp
-            (and keys
-                 (concat "\\(?:^\\|[^[:alnum:]_]\\)\\("
-                         (regexp-opt keys)
-                         "\\)\\(?:\\'\\|[^[:alnum:]_']\\|'\\(?:\\'\\|[^[:alnum:]_]\\)\\)"))))))
+  (let ((table (expand-contractions--make-table)))
+    (setq expand-contractions--table table
+          expand-contractions--regexp
+          (expand-contractions--make-regexp (hash-table-keys table)))))
 
 (defun expand-contractions--ensure-table ()
   "Build the contraction table if it is missing or out of date."
-  (let ((sig (list expand-contractions-csv-file
-                   (file-attribute-modification-time
-                    (file-attributes expand-contractions-csv-file))
-                   expand-contractions-user-alist
-                   expand-contractions-exclude)))
+  (let ((signature (list expand-contractions-csv-file
+                         (file-attribute-modification-time
+                          (file-attributes expand-contractions-csv-file))
+                         expand-contractions-user-alist
+                         expand-contractions-exclude)))
     (unless (and expand-contractions--table
-                 (equal sig expand-contractions--signature))
+                 (equal signature expand-contractions--signature))
       (expand-contractions--build)
-      (setq expand-contractions--signature sig))))
+      (setq expand-contractions--signature signature))))
 
 ;;;###autoload
 (defun expand-contractions-reload ()
@@ -338,22 +402,25 @@ Only the first comma on each line separates the two fields."
 The lookup ignores case and curly apostrophes.  Context-based
 disambiguation is not applied."
   (expand-contractions--ensure-table)
-  (gethash (downcase (expand-contractions--straighten contraction))
+  (gethash (expand-contractions--table-key contraction)
            expand-contractions--table))
 
 (defun expand-contractions-alist ()
   "Return the active contraction table as a sorted alist."
   (expand-contractions--ensure-table)
-  (let (out)
-    (maphash (lambda (k v) (push (cons k v) out)) expand-contractions--table)
-    (sort out (lambda (a b) (string< (car a) (car b))))))
+  (let (entries)
+    (maphash (lambda (contraction expansion)
+               (push (cons contraction expansion) entries))
+             expand-contractions--table)
+    (sort entries (lambda (a b) (string< (car a) (car b))))))
 
 ;;;; Kinds of file
 
 (defun expand-contractions--file-kind (file)
   "Return the kind of FILE from its extension, or nil if unsupported."
-  (let ((ext (file-name-extension file)))
-    (and ext (cdr (assoc (downcase ext) expand-contractions-file-kinds)))))
+  (let ((extension (file-name-extension file)))
+    (and extension
+         (cdr (assoc (downcase extension) expand-contractions-file-kinds)))))
 
 (defun expand-contractions--buffer-kind ()
   "Return the kind of text in the current buffer."
@@ -370,6 +437,65 @@ disambiguation is not applied."
 
 ;;;; Protected regions
 
+;; A protected range is a cons (START . END).  The functions below
+;; first collect ranges as buffer positions, one rule at a time, then
+;; merge the overlaps and convert the result to markers.  Markers are
+;; needed because every expansion changes the length of the text, and
+;; the ranges must keep pointing at the same code or markup.
+
+(defun expand-contractions--regexp-rule-ranges (regexp subexp)
+  "Return ranges covering group SUBEXP of every match of REGEXP."
+  (let (ranges)
+    (goto-char (point-min))
+    (while (and (not (eobp)) (re-search-forward regexp nil t))
+      (when (match-beginning subexp)
+        (push (cons (match-beginning subexp) (match-end subexp)) ranges))
+      ;; An empty match leaves point in place, so step over it.
+      (when (= (match-beginning 0) (match-end 0))
+        (forward-char 1)))
+    ranges))
+
+(defun expand-contractions--block-end-regexp (end)
+  "Return the regexp that closes the block whose opening just matched.
+END is the END part of a block rule.  A %s in END stands for the text
+of group 1 of the opening match, such as the name of an environment."
+  (if (and (match-beginning 1) (string-match-p "%s" end))
+      (format end (regexp-quote (match-string 1)))
+    end))
+
+(defun expand-contractions--block-rule-ranges (begin end)
+  "Return ranges that run from each match of BEGIN to the next match of END.
+A block that is never closed runs to the end of the accessible text."
+  (let (ranges)
+    (goto-char (point-min))
+    (while (re-search-forward begin nil t)
+      (let ((start (match-beginning 0))
+            (end-regexp (expand-contractions--block-end-regexp end)))
+        (unless (re-search-forward end-regexp nil t)
+          (goto-char (point-max)))
+        (push (cons start (point)) ranges)))
+    ranges))
+
+(defun expand-contractions--rule-ranges (rule)
+  "Return the ranges protected by RULE in the accessible buffer.
+RULE has one of the forms described in
+`expand-contractions-protected-patterns'."
+  (pcase rule
+    (`(regexp ,regexp . ,rest)
+     (expand-contractions--regexp-rule-ranges regexp (or (car rest) 0)))
+    (`(block ,begin ,end)
+     (expand-contractions--block-rule-ranges begin end))))
+
+(defun expand-contractions--merge-ranges (ranges)
+  "Return RANGES sorted by start, with overlapping ranges joined."
+  (let (merged)
+    (dolist (range (sort ranges (lambda (a b) (< (car a) (car b)))))
+      (let ((previous (car merged)))
+        (if (and previous (<= (car range) (cdr previous)))
+            (setcdr previous (max (cdr range) (cdr previous)))
+          (push (cons (car range) (cdr range)) merged))))
+    (nreverse merged)))
+
 (defun expand-contractions--protected-ranges (kind)
   "Return sorted (START . END) marker pairs of protected text for KIND.
 Positions refer to the accessible part of the current buffer."
@@ -378,67 +504,83 @@ Positions refer to the accessible part of the current buffer."
     (when expand-contractions-protect-markup
       (save-excursion
         (dolist (rule (cdr (assq kind expand-contractions-protected-patterns)))
-          (goto-char (point-min))
-          (pcase rule
-            (`(regexp ,re . ,rest)
-             (let ((sub (or (car rest) 0)))
-               (while (and (not (eobp)) (re-search-forward re nil t))
-                 (when (match-beginning sub)
-                   (push (cons (match-beginning sub) (match-end sub)) ranges))
-                 (when (= (match-beginning 0) (match-end 0))
-                   (forward-char 1)))))
-            (`(block ,begin ,end)
-             (while (re-search-forward begin nil t)
-               (let ((start (match-beginning 0))
-                     (end-re (if (and (match-beginning 1)
-                                      (string-match-p "%s" end))
-                                 (format end (regexp-quote (match-string 1)))
-                               end)))
-                 (if (re-search-forward end-re nil t)
-                     (push (cons start (point)) ranges)
-                   (push (cons start (point-max)) ranges)
-                   (goto-char (point-max))))))))))
-    (setq ranges (sort ranges (lambda (a b) (< (car a) (car b)))))
-    ;; Merge overlapping ranges, then convert to markers.
-    (let (merged)
-      (dolist (r ranges)
-        (if (and merged (<= (car r) (cdar merged)))
-            (setcdr (car merged) (max (cdr r) (cdar merged)))
-          (push (cons (car r) (cdr r)) merged)))
-      (mapcar (lambda (r) (cons (copy-marker (car r)) (copy-marker (cdr r))))
-              (nreverse merged)))))
+          (setq ranges (nconc (expand-contractions--rule-ranges rule)
+                              ranges)))))
+    (mapcar (lambda (range)
+              (cons (copy-marker (car range)) (copy-marker (cdr range))))
+            (expand-contractions--merge-ranges ranges))))
 
 (defun expand-contractions--release (ranges)
   "Detach the markers in RANGES."
-  (dolist (r ranges)
-    (set-marker (car r) nil)
-    (set-marker (cdr r) nil)))
+  (dolist (range ranges)
+    (set-marker (car range) nil)
+    (set-marker (cdr range) nil)))
+
+(defmacro expand-contractions--with-protected-ranges (spec &rest body)
+  "Run BODY with the protected ranges of the buffer bound to a variable.
+SPEC is (VAR KIND).  VAR is bound to the protected ranges for KIND, the
+kind of text.  The markers in the ranges are detached afterwards, even
+after an error, so that they do not slow down later edits of the buffer.
+
+\(fn (VAR KIND) BODY...)"
+  (declare (indent 1) (debug ((symbolp form) body)))
+  (let ((var (car spec))
+        (kind (cadr spec)))
+    `(let ((,var (expand-contractions--protected-ranges ,kind)))
+       (unwind-protect
+           (progn ,@body)
+         (expand-contractions--release ,var)))))
+
+;; A search moves forward through the buffer, so it never needs to look
+;; at a range that ends before the current match.  The two functions
+;; below let a search drop those ranges as it goes and then test only
+;; the first range that is left.
+
+(defun expand-contractions--ranges-ending-after (ranges pos)
+  "Return the tail of sorted RANGES without the ranges that end by POS."
+  (while (and ranges (<= (cdar ranges) pos))
+    (setq ranges (cdr ranges)))
+  ranges)
+
+(defun expand-contractions--range-covers-p (range pos)
+  "Return non-nil when the start of RANGE is at or before POS.
+RANGE may be nil.  Call this on the first element of the result of
+`expand-contractions--ranges-ending-after', which is already known to
+end after POS."
+  (and range (<= (car range) pos)))
 
 ;;;; Quote normalization
+
+(defun expand-contractions--quote-replacements ()
+  "Return an alist of (REGEXP . STRAIGHT-QUOTE) for the quotes to replace.
+The choice follows `expand-contractions-normalize-quotes'."
+  (let ((single (cons expand-contractions--curly-single-quotes "'"))
+        (double (cons expand-contractions--curly-double-quotes "\"")))
+    (pcase expand-contractions-normalize-quotes
+      ('nil nil)
+      ('single (list single))
+      (_ (list single double)))))
 
 (defun expand-contractions--normalize-quotes (ranges)
   "Replace curly quotes outside RANGES in the accessible buffer.
 Which quotes are replaced depends on
 `expand-contractions-normalize-quotes'.  Return the number replaced."
-  (let ((count 0)
-        (pairs (pcase expand-contractions-normalize-quotes
-                 ('nil nil)
-                 ('single '(("[‘’‛ʼ]" . "'")))
-                 (_ '(("[‘’‛ʼ]" . "'") ("[“”„‟]" . "\""))))))
+  (let ((count 0))
     (save-excursion
-      (dolist (pair pairs)
+      (pcase-dolist (`(,curly . ,straight)
+                     (expand-contractions--quote-replacements))
         (goto-char (point-min))
-        (let ((rest ranges))
-          (while (re-search-forward (car pair) nil t)
+        (let ((remaining ranges))
+          (while (re-search-forward curly nil t)
             (let ((pos (match-beginning 0)))
-              (while (and rest (<= (cdar rest) pos))
-                (setq rest (cdr rest)))
-              (unless (and rest (<= (caar rest) pos))
-                (replace-match (cdr pair) t t)
+              (setq remaining
+                    (expand-contractions--ranges-ending-after remaining pos))
+              (unless (expand-contractions--range-covers-p (car remaining) pos)
+                (replace-match straight t t)
                 (setq count (1+ count))))))))
     count))
 
-;;;; Case and disambiguation
+;;;; Case
 
 (defconst expand-contractions--heading-regexp
   (concat "^[ \t]*\\(?:\\*+[ \t]\\|#+[ \t]\\|#\\+\\(?:sub\\)?title:"
@@ -446,38 +588,65 @@ Which quotes are replaced depends on
           "\\|title\\|caption\\)\\*?\\(?:\\[[^]\n]*\\]\\)?{\\)")
   "Regexp that matches the start of a heading or title line.")
 
+(defun expand-contractions--capitalized-word-follows-p (pos)
+  "Return non-nil when a capitalized word follows POS on the same line."
+  (save-excursion
+    (goto-char pos)
+    (let ((case-fold-search nil))
+      (looking-at "[ \t]+[[:upper:]]"))))
+
+(defun expand-contractions--capitalized-word-precedes-p (pos)
+  "Return non-nil when a capitalized word precedes POS on the same line."
+  (save-excursion
+    (goto-char pos)
+    (let ((case-fold-search nil))
+      (looking-back
+       "\\(?:^\\|[^[:alpha:]'-]\\)[[:upper:]][[:alpha:]'-]*[ \t]+"
+       (line-beginning-position)))))
+
+(defun expand-contractions--on-heading-line-p (pos)
+  "Return non-nil when POS is on a heading or title line."
+  (save-excursion
+    (goto-char pos)
+    (goto-char (line-beginning-position))
+    (let ((case-fold-search t))
+      (looking-at expand-contractions--heading-regexp))))
+
 (defun expand-contractions--title-context-p (original beg end)
-  "Return non-nil when ORIGINAL between BEG and END is in a title."
+  "Return non-nil when ORIGINAL between BEG and END is in a title.
+The next word must be capitalized.  In addition, either the previous
+word is capitalized or the line is a heading."
   (and expand-contractions-title-case
        (not (string-prefix-p "i'" (downcase original)))
-       (save-excursion
-         (save-match-data
-           (let ((case-fold-search nil))
-             (goto-char end)
-             (and (looking-at "[ \t]+[[:upper:]]")
-                  (progn
-                    (goto-char beg)
-                    (or (looking-back
-                         "\\(?:^\\|[^[:alpha:]'-]\\)[[:upper:]][[:alpha:]'-]*[ \t]+"
-                         (line-beginning-position))
-                        (progn
-                          (goto-char (line-beginning-position))
-                          (let ((case-fold-search t))
-                            (looking-at expand-contractions--heading-regexp)))))))))))
+       (save-match-data
+         (and (expand-contractions--capitalized-word-follows-p end)
+              (or (expand-contractions--capitalized-word-precedes-p beg)
+                  (expand-contractions--on-heading-line-p beg))))))
 
 (defun expand-contractions--title-case (expansion)
-  "Return EXPANSION with each word capitalized, except small words."
-  (let ((first t))
-    (mapconcat
-     (lambda (word)
-       (prog1 (if (and (not first)
-                       (member (downcase word)
-                               expand-contractions-title-small-words))
-                  word
-                (concat (upcase (substring word 0 1)) (substring word 1)))
-         (setq first nil)))
-     (split-string expansion " +" t)
-     " ")))
+  "Return EXPANSION with each word capitalized, except small words.
+The first word is always capitalized."
+  (mapconcat
+   #'identity
+   (seq-map-indexed
+    (lambda (word index)
+      (if (and (> index 0)
+               (member (downcase word) expand-contractions-title-small-words))
+          word
+        (expand-contractions--capitalize-first word)))
+    (split-string expansion " +" t))
+   " "))
+
+(defun expand-contractions--all-caps-p (letters)
+  "Return non-nil when LETTERS has two or more letters, all uppercase."
+  (and (> (length letters) 1)
+       (string= letters (upcase letters))
+       (not (string= letters (downcase letters)))))
+
+(defun expand-contractions--capitalized-p (letters)
+  "Return non-nil when the first character of LETTERS is uppercase."
+  (let ((first (aref letters 0)))
+    (/= first (downcase first))))
 
 (defun expand-contractions--apply-case (original expansion &optional title)
   "Return EXPANSION with the capitalization pattern of ORIGINAL.
@@ -485,30 +654,38 @@ When TITLE is non-nil and ORIGINAL is capitalized, use title case."
   (let ((letters (replace-regexp-in-string "[^[:alpha:]]" "" original)))
     (cond
      ((string-empty-p letters) expansion)
-     ((and (> (length letters) 1)
-           (string= letters (upcase letters))
-           (not (string= letters (downcase letters))))
-      (upcase expansion))
-     ((and title (let ((c (aref letters 0))) (/= c (downcase c))))
-      (expand-contractions--title-case expansion))
-     ((let ((c (aref letters 0))) (/= c (downcase c)))
-      (concat (upcase (substring expansion 0 1)) (substring expansion 1)))
-     (t expansion))))
+     ((expand-contractions--all-caps-p letters) (upcase expansion))
+     ((not (expand-contractions--capitalized-p letters)) expansion)
+     (title (expand-contractions--title-case expansion))
+     (t (expand-contractions--capitalize-first expansion)))))
+
+;;;; Disambiguation
+
+(defconst expand-contractions--max-words-scanned 3
+  "How many words after a contraction are examined to resolve ambiguity.
+Words in `expand-contractions-skippable-words' use up this allowance.")
 
 (defun expand-contractions--next-word (pos)
-  "Return the first non-skippable word after POS in lowercase, or nil."
+  "Return the first non-skippable word after POS in lowercase, or nil.
+Give up after `expand-contractions--max-words-scanned' words."
   (save-excursion
     (save-match-data
       (goto-char pos)
-      (let ((tries 0) word)
-        (while (and (< tries 3)
+      (let ((words-left expand-contractions--max-words-scanned)
+            found)
+        (while (and (not found)
+                    (> words-left 0)
                     (looking-at "[ \t\n]+\\([[:alpha:]]+\\)"))
-          (setq word (downcase (match-string-no-properties 1))
-                tries (1+ tries))
-          (goto-char (match-end 0))
-          (unless (member word expand-contractions-skippable-words)
-            (setq tries 99)))
-        (and (= tries 99) word)))))
+          (let ((word (downcase (match-string-no-properties 1))))
+            (goto-char (match-end 0))
+            (setq words-left (1- words-left))
+            (unless (member word expand-contractions-skippable-words)
+              (setq found word))))
+        found))))
+
+(defun expand-contractions--has-word-p (word)
+  "Return non-nil if \"has\" is the right reading of \\='s before WORD."
+  (member word expand-contractions-has-triggers))
 
 (defun expand-contractions--had-word-p (word)
   "Return non-nil if \"had\" is the right reading of \\='d before WORD."
@@ -519,7 +696,9 @@ When TITLE is non-nil and ORIGINAL is capitalized, use title case."
 
 (defun expand-contractions--disambiguate (contraction expansion pos)
   "Return the best expansion of CONTRACTION given the text after POS.
-EXPANSION is the table entry."
+EXPANSION is the table entry.  A table entry that ends in \"is\" may
+become \"has\", and one that ends in \"would\" or \"had\" may become
+\"had\", depending on the next word."
   (if (not expand-contractions-disambiguate)
       expansion
     (let ((key (downcase contraction))
@@ -527,73 +706,37 @@ EXPANSION is the table entry."
       (cond
        ((and (string-suffix-p "'s" key)
              (string-match "\\`\\(.+\\) is\\'" expansion))
-        (let ((word (expand-contractions--next-word pos)))
-          (if (and word (member word expand-contractions-has-triggers))
-              (concat (match-string 1 expansion) " has")
+        (let ((subject (match-string 1 expansion))
+              (word (expand-contractions--next-word pos)))
+          (if (and word (expand-contractions--has-word-p word))
+              (concat subject " has")
             expansion)))
        ((and (string-suffix-p "'d" key)
              (string-match "\\`\\(.+\\) \\(?:would\\|had\\)\\'" expansion))
-        (let ((base (match-string 1 expansion))
+        (let ((subject (match-string 1 expansion))
               (word (expand-contractions--next-word pos)))
           (if (and word (expand-contractions--had-word-p word))
-              (concat base " had")
+              (concat subject " had")
             expansion)))
        (t expansion)))))
 
 ;;;; Core engine
 
-(defun expand-contractions--expand (kind &optional query)
-  "Expand contractions in the accessible part of the buffer.
-KIND selects the protected constructs.  When QUERY is non-nil, ask
-before each replacement.  Return the number of replacements."
-  (expand-contractions--ensure-table)
-  (let ((count 0)
-        (case-fold-search t)
-        (ranges (expand-contractions--protected-ranges kind)))
-    (unwind-protect
-        (save-excursion
-          (expand-contractions--normalize-quotes ranges)
-          (when expand-contractions--regexp
-            (goto-char (point-min))
-            (let ((rest ranges))
-              (catch 'quit
-                (while (re-search-forward expand-contractions--regexp nil t)
-                  (let ((mb (match-beginning 1))
-                        (me (match-end 1)))
-                    (while (and rest (<= (cdar rest) mb))
-                      (setq rest (cdr rest)))
-                    (if (and rest (<= (caar rest) mb))
-                        (goto-char (max me (cdar rest)))
-                      (let* ((orig (match-string-no-properties 1))
-                             (entry (gethash (downcase orig)
-                                             expand-contractions--table))
-                             (new (expand-contractions--apply-case
-                                   orig
-                                   (expand-contractions--disambiguate
-                                    orig entry me)
-                                   (expand-contractions--title-context-p
-                                    orig mb me)))
-                             (answer (if query
-                                         (expand-contractions--ask mb me orig new)
-                                       ?y)))
-                        (pcase answer
-                          (?q (goto-char me) (throw 'quit nil))
-                          (?! (setq query nil)))
-                        (if (memq answer '(?y ?!))
-                            (progn
-                              (goto-char mb)
-                              (delete-region mb me)
-                              (insert new)
-                              (setq count (1+ count)))
-                          (goto-char me))))))))))
-      (expand-contractions--release ranges))
-    count))
+(defun expand-contractions--replacement (original beg end)
+  "Return the replacement for the contraction ORIGINAL at BEG to END.
+The table entry is adjusted for the next word and for the
+capitalization of ORIGINAL."
+  (let ((entry (gethash (downcase original) expand-contractions--table)))
+    (expand-contractions--apply-case
+     original
+     (expand-contractions--disambiguate original entry end)
+     (expand-contractions--title-context-p original beg end))))
 
 (defun expand-contractions--ask (beg end original expansion)
   "Ask whether to replace ORIGINAL between BEG and END with EXPANSION.
 Return one of the characters y, n, ! or q."
-  (let ((ov (make-overlay beg end)))
-    (overlay-put ov 'face 'query-replace)
+  (let ((overlay (make-overlay beg end)))
+    (overlay-put overlay 'face 'query-replace)
     (unwind-protect
         (save-match-data
           (goto-char end)
@@ -601,7 +744,57 @@ Return one of the characters y, n, ! or q."
            (format "Expand \"%s\" to \"%s\"? (y, n, ! for all, q to quit) "
                    original expansion)
            '(?y ?n ?! ?q)))
-      (delete-overlay ov))))
+      (delete-overlay overlay))))
+
+(defun expand-contractions--expand-outside (ranges query)
+  "Expand the contractions that are outside RANGES.
+RANGES is the sorted list of protected ranges.  When QUERY is non-nil,
+ask before each replacement.  Return the number of replacements."
+  (let ((count 0)
+        (remaining ranges)
+        quit)
+    (goto-char (point-min))
+    (while (and (not quit)
+                (re-search-forward expand-contractions--regexp nil t))
+      (let ((beg (match-beginning 1))
+            (end (match-end 1)))
+        (setq remaining
+              (expand-contractions--ranges-ending-after remaining beg))
+        (if (expand-contractions--range-covers-p (car remaining) beg)
+            ;; The match is protected.  Resume after the protected text.
+            (goto-char (max end (cdar remaining)))
+          (let* ((original (match-string-no-properties 1))
+                 (replacement
+                  (expand-contractions--replacement original beg end))
+                 (answer (if query
+                             (expand-contractions--ask
+                              beg end original replacement)
+                           ?y)))
+            (pcase answer
+              (?q (setq quit t))
+              (?n (goto-char end))
+              (_
+               ;; The answer is y, or ! to stop asking.
+               (when (eq answer ?!)
+                 (setq query nil))
+               (goto-char beg)
+               (delete-region beg end)
+               (insert replacement)
+               (setq count (1+ count))))))))
+    count))
+
+(defun expand-contractions--expand (kind &optional query)
+  "Expand contractions in the accessible part of the buffer.
+KIND selects the protected constructs.  When QUERY is non-nil, ask
+before each replacement.  Return the number of replacements."
+  (expand-contractions--ensure-table)
+  (let ((case-fold-search t))
+    (expand-contractions--with-protected-ranges (ranges kind)
+      (save-excursion
+        (expand-contractions--normalize-quotes ranges)
+        (if expand-contractions--regexp
+            (expand-contractions--expand-outside ranges query)
+          0)))))
 
 (defmacro expand-contractions--with-undo-group (&rest body)
   "Run BODY and amalgamate its edits into a single undo step."
@@ -618,7 +811,8 @@ Return one of the characters y, n, ! or q."
 (defun expand-contractions--report (count &optional where)
   "Report COUNT replacements, optionally naming WHERE."
   (when expand-contractions-verbose
-    (message "Expanded %d contraction%s%s" count (if (= count 1) "" "s")
+    (message "Expanded %s%s"
+             (expand-contractions--plural count "contraction")
              (if where (format " in %s" where) ""))))
 
 ;;;; Public API
@@ -672,31 +866,35 @@ each replacement."
   (interactive)
   (expand-contractions-buffer t))
 
+(defun expand-contractions--bounds-at-point ()
+  "Return (BEG . END) of the contraction at or just before point, or nil.
+Only the current line is searched."
+  (let ((origin (point))
+        (case-fold-search t)
+        bounds)
+    (save-excursion
+      (goto-char (line-beginning-position))
+      (while (and (not bounds)
+                  (re-search-forward expand-contractions--regexp
+                                     (line-end-position) t))
+        (if (<= (match-beginning 1) origin (match-end 1))
+            (setq bounds (cons (match-beginning 1) (match-end 1)))
+          (goto-char (match-end 1)))))
+    bounds))
+
 ;;;###autoload
 (defun expand-contractions-at-point ()
   "Expand the contraction at or just before point."
   (interactive)
   (barf-if-buffer-read-only)
   (expand-contractions--ensure-table)
-  (let ((pt (point))
-        (case-fold-search t)
-        found)
-    (save-excursion
-      (goto-char (line-beginning-position))
-      (while (and (not found)
-                  (re-search-forward expand-contractions--regexp
-                                     (line-end-position) t))
-        (if (and (<= (match-beginning 1) pt) (<= pt (match-end 1)))
-            (setq found (cons (match-beginning 1) (match-end 1)))
-          (goto-char (match-end 1)))))
-    (if (not found)
-        (user-error "No contraction at point")
-      (let ((count 0))
-        (save-restriction
-          (narrow-to-region (car found) (cdr found))
-          (let ((expand-contractions-protect-markup nil))
-            (setq count (expand-contractions--expand 'text))))
-        count))))
+  (let ((bounds (expand-contractions--bounds-at-point)))
+    (unless bounds
+      (user-error "No contraction at point"))
+    (save-restriction
+      (narrow-to-region (car bounds) (cdr bounds))
+      (let ((expand-contractions-protect-markup nil))
+        (expand-contractions--expand 'text)))))
 
 ;;;###autoload
 (defun expand-contractions-count (&optional beg end)
@@ -708,11 +906,12 @@ accessible buffer.  Nothing is changed.  Return the count."
          (end (or end (if (use-region-p) (region-end) (point-max))))
          (kind (expand-contractions--buffer-kind))
          (text (buffer-substring-no-properties beg end))
+         ;; Expand a copy of the text so that the buffer is untouched.
          (count (with-temp-buffer
                   (insert text)
                   (expand-contractions--expand kind))))
     (when (called-interactively-p 'interactive)
-      (message "%d contraction%s found" count (if (= count 1) "" "s")))
+      (message "%s found" (expand-contractions--plural count "contraction")))
     count))
 
 ;;;###autoload
@@ -737,12 +936,10 @@ single and double curly quotes outside protected markup."
         count)
     (save-restriction
       (narrow-to-region beg end)
-      (let ((ranges (expand-contractions--protected-ranges kind)))
-        (unwind-protect
-            (setq count (expand-contractions--normalize-quotes ranges))
-          (expand-contractions--release ranges))))
+      (expand-contractions--with-protected-ranges (ranges kind)
+        (setq count (expand-contractions--normalize-quotes ranges))))
     (when expand-contractions-verbose
-      (message "Replaced %d curly quote%s" count (if (= count 1) "" "s")))
+      (message "Replaced %s" (expand-contractions--plural count "curly quote")))
     count))
 
 ;;;###autoload
@@ -757,9 +954,10 @@ single and double curly quotes outside protected markup."
 When SAVE is non-nil (interactively, after confirmation), save the
 variable with Customize so the entry persists between sessions."
   (interactive
-   (let* ((c (read-string "Contraction: "))
-          (e (read-string (format "Expansion of \"%s\": " c))))
-     (list c e (y-or-n-p "Save for future sessions? "))))
+   (let* ((contraction (read-string "Contraction: "))
+          (expansion (read-string
+                      (format "Expansion of \"%s\": " contraction))))
+     (list contraction expansion (y-or-n-p "Save for future sessions? "))))
   (setq contraction (expand-contractions--straighten (string-trim contraction))
         expansion (string-trim expansion))
   (when (or (string-empty-p contraction) (string-empty-p expansion))
@@ -782,10 +980,41 @@ variable with Customize so the entry persists between sessions."
     (with-help-window "*Contractions*"
       (princ (format "%d contractions from %s\n\n"
                      (length alist) expand-contractions-csv-file))
-      (dolist (pair alist)
-        (princ (format "%-20s %s\n" (car pair) (cdr pair)))))))
+      (pcase-dolist (`(,contraction . ,expansion) alist)
+        (princ (format "%-20s %s\n" contraction expansion))))))
 
 ;;;; Files and directories
+
+(defun expand-contractions--check-file (file kind visiting-buffer)
+  "Signal a `user-error' unless FILE can be rewritten safely.
+KIND is the kind of FILE, or nil when its extension is unsupported.
+VISITING-BUFFER is the buffer that visits FILE, or nil."
+  (unless kind
+    (user-error "Unsupported file type: %s" file))
+  (unless (file-writable-p file)
+    (user-error "File is not writable: %s" file))
+  (when (and visiting-buffer (buffer-modified-p visiting-buffer))
+    (user-error "Buffer visiting %s has unsaved changes.  Save it first"
+                (file-name-nondirectory file))))
+
+(defun expand-contractions--rewrite-file (file kind)
+  "Expand contractions in FILE of KIND and write it back if it changed.
+A backup is made first when `expand-contractions-make-backup' is
+non-nil.  The coding system of FILE is kept.  Return (COUNT . CHANGED),
+where CHANGED is non-nil when FILE was written.  CHANGED can be non-nil
+with a COUNT of zero when only curly quotes were replaced."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (set-buffer-modified-p nil)
+    (let* ((coding last-coding-system-used)
+           (count (expand-contractions--expand kind))
+           (changed (buffer-modified-p)))
+      (when changed
+        (when expand-contractions-make-backup
+          (copy-file file (make-backup-file-name file) t t))
+        (let ((coding-system-for-write coding))
+          (write-region nil nil file nil 'silent)))
+      (cons count changed))))
 
 (defun expand-contractions--process-file (file)
   "Expand contractions in FILE on disk and return the count.
@@ -793,31 +1022,25 @@ The file is written only when its text is modified.  A buffer
 visiting FILE is reverted afterwards."
   (let* ((file (expand-file-name file))
          (kind (expand-contractions--file-kind file))
-         (buf (find-buffer-visiting file))
-         (count 0)
-         coding changed)
-    (unless kind
-      (user-error "Unsupported file type: %s" file))
-    (unless (file-writable-p file)
-      (user-error "File is not writable: %s" file))
-    (when (and buf (buffer-modified-p buf))
-      (user-error "Buffer visiting %s has unsaved changes.  Save it first"
-                  (file-name-nondirectory file)))
-    (with-temp-buffer
-      (insert-file-contents file)
-      (setq coding last-coding-system-used)
-      (set-buffer-modified-p nil)
-      (setq count (expand-contractions--expand kind))
-      (setq changed (buffer-modified-p))
-      (when changed
-        (when expand-contractions-make-backup
-          (copy-file file (make-backup-file-name file) t t))
-        (let ((coding-system-for-write coding))
-          (write-region nil nil file nil 'silent))))
-    (when (and changed buf)
-      (with-current-buffer buf
-        (revert-buffer t t t)))
-    count))
+         (visiting-buffer (find-buffer-visiting file)))
+    (expand-contractions--check-file file kind visiting-buffer)
+    (pcase-let ((`(,count . ,changed)
+                 (expand-contractions--rewrite-file file kind)))
+      (when (and changed visiting-buffer)
+        (with-current-buffer visiting-buffer
+          (revert-buffer t t t)))
+      count)))
+
+(defun expand-contractions--process-files (files)
+  "Expand contractions in each of FILES on disk.
+Return an alist of (FILE . COUNT) in the order of FILES."
+  (mapcar (lambda (file)
+            (cons file (expand-contractions--process-file file)))
+          files))
+
+(defun expand-contractions--total (results)
+  "Return the sum of the counts in RESULTS, an alist of (FILE . COUNT)."
+  (apply #'+ (mapcar #'cdr results)))
 
 (defun expand-contractions--supported-file-p (file)
   "Return non-nil when FILE is a directory or has a supported extension."
@@ -838,20 +1061,27 @@ non-nil.  Return the number of replacements."
     (expand-contractions--report count (file-name-nondirectory file))
     count))
 
+(defun expand-contractions--hidden-p (file)
+  "Return non-nil when the last component of FILE begins with a dot."
+  (string-prefix-p "." (file-name-nondirectory file)))
+
 (defun expand-contractions--directory-files (dir recursive)
   "Return supported files in DIR, descending into subdirectories if RECURSIVE.
-Hidden directories such as .git are skipped."
-  (let ((re (concat "\\." (regexp-opt (mapcar #'car expand-contractions-file-kinds))
-                    "\\'")))
+Hidden files and hidden directories such as .git are skipped."
+  (let ((supported-extension
+         (concat "\\."
+                 (regexp-opt (mapcar #'car expand-contractions-file-kinds))
+                 "\\'")))
     (seq-filter
-     (lambda (f) (and (file-regular-p f)
-                      (not (string-prefix-p "." (file-name-nondirectory f)))
-                      (expand-contractions--file-kind f)))
+     (lambda (file)
+       (and (file-regular-p file)
+            (not (expand-contractions--hidden-p file))
+            (expand-contractions--file-kind file)))
      (if recursive
          (directory-files-recursively
-          dir re nil
-          (lambda (d) (not (string-prefix-p "." (file-name-nondirectory d)))))
-       (directory-files dir t re)))))
+          dir supported-extension nil
+          (lambda (subdir) (not (expand-contractions--hidden-p subdir))))
+       (directory-files dir t supported-extension)))))
 
 ;;;###autoload
 (defun expand-contractions-directory (dir &optional recursive)
@@ -862,24 +1092,22 @@ subdirectories.  Return an alist of (FILE . COUNT) for changed files."
    (list (read-directory-name "Expand contractions in directory: " nil nil t)
          current-prefix-arg))
   (let ((files (expand-contractions--directory-files
-                (expand-file-name dir) recursive))
-        results (total 0))
+                (expand-file-name dir) recursive)))
     (when (and (called-interactively-p 'interactive)
-               (not (yes-or-no-p (format "Expand contractions in %d file%s? "
-                                         (length files)
-                                         (if (= (length files) 1) "" "s")))))
+               (not (yes-or-no-p
+                     (format "Expand contractions in %s? "
+                             (expand-contractions--plural
+                              (length files) "file")))))
       (user-error "Cancelled"))
-    (let ((expand-contractions-verbose nil))
-      (dolist (f files)
-        (let ((n (expand-contractions--process-file f)))
-          (when (> n 0)
-            (push (cons f n) results)
-            (setq total (+ total n))))))
-    (when expand-contractions-verbose
-      (message "Expanded %d contraction%s in %d of %d file%s"
-               total (if (= total 1) "" "s") (length results) (length files)
-               (if (= (length files) 1) "" "s")))
-    (nreverse results)))
+    (let ((results (seq-filter (lambda (result) (> (cdr result) 0))
+                               (expand-contractions--process-files files))))
+      (when expand-contractions-verbose
+        (message "Expanded %s in %d of %s"
+                 (expand-contractions--plural
+                  (expand-contractions--total results) "contraction")
+                 (length results)
+                 (expand-contractions--plural (length files) "file")))
+      results)))
 
 ;;;###autoload
 (defun expand-contractions-dired-marked-files ()
@@ -887,20 +1115,18 @@ subdirectories.  Return an alist of (FILE . COUNT) for changed files."
   (interactive)
   (require 'dired)
   (let ((files (seq-filter #'expand-contractions--file-kind
-                           (dired-get-marked-files)))
-        (total 0))
+                           (dired-get-marked-files))))
     (unless files
       (user-error "No supported files are marked"))
-    (let ((expand-contractions-verbose nil))
-      (dolist (f files)
-        (setq total (+ total (expand-contractions--process-file f)))))
-    (when expand-contractions-verbose
-      (message "Expanded %d contraction%s in %d file%s"
-               total (if (= total 1) "" "s") (length files)
-               (if (= (length files) 1) "" "s")))
-    (when (derived-mode-p 'dired-mode)
-      (revert-buffer))
-    total))
+    (let ((total (expand-contractions--total
+                  (expand-contractions--process-files files))))
+      (when expand-contractions-verbose
+        (message "Expanded %s in %s"
+                 (expand-contractions--plural total "contraction")
+                 (expand-contractions--plural (length files) "file")))
+      (when (derived-mode-p 'dired-mode)
+        (revert-buffer))
+      total)))
 
 ;;;###autoload
 (defun expand-contractions-batch ()
@@ -914,9 +1140,8 @@ the names of the files.  The exit status is 1 if any file failed."
     (while command-line-args-left
       (let ((file (pop command-line-args-left)))
         (condition-case err
-            (let ((n (let ((expand-contractions-verbose nil))
-                       (expand-contractions--process-file file))))
-              (princ (format "%s: %d\n" file n)))
+            (princ (format "%s: %d\n" file
+                           (expand-contractions--process-file file)))
           (error
            (setq status 1)
            (princ (format "%s: %s\n" file (error-message-string err)))))))

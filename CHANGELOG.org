@@ -2,6 +2,19 @@
 #+LaTeX_HEADER: \usepackage[margin=0.5in]{geometry}
 #+OPTIONS: toc:nil num:nil
 
+* 0.1.2 (2026-12-19)
+
+Refactoring for readability and maintainability. No change in behavior.
+
+- Split the long functions into small named steps. The core loop, the search for protected regions, the title case test, and the file commands each read as a short sequence of calls.
+- Named the pieces of the contraction regexp and the limit on the number of words scanned for disambiguation.
+- Replaced six copies of the singular or plural wording with one helper.
+- Replaced one-letter and abbreviated variable names with descriptive names.
+- Added a guide to the organization of the code in the commentary of =expand-contractions.el=.
+- Added three animated demonstrations to the README and a CC BY 4.0 license for the images in =images/LICENSE=.
+- Corrected a garbled word in the tutorial of the README.
+- The public commands, options, key map, and their signatures are unchanged.
+
 * 0.1.1 (2026-11-27)
 
 Documentation and metadata fixes. No change in behavior.
